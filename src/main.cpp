@@ -4,10 +4,7 @@
 #include <iostream>
 #include <filesystem>
 
-#ifdef TEXT
-#undef TEXT
-#endif
-#include "mem.h"
+#include "EasyMCU.h"
 #include "cputhread.h"
 
 static bool running = true;
@@ -35,21 +32,121 @@ static LRESULT CALLBACK WindowProc(
     return DefWindowProc(hwnd, msg, wParam, lParam);
 }
 
-int main(int argc, char* argv[])
+static int parse_eelf(std::filesystem::path executable, emem_elf_hdr_t* elf_parsed)
 {
-    if (argc != 2)
+    std::cout << "Loading " << executable.string() << std::endl;
+
+    emem_elf_hdr_t elf;
+    emem_elf_hdr_t* elf_stats;
+
+    elf_stats = reinterpret_cast<emem_elf_hdr_t*>(&elf);
+
+    FILE* f = fopen(executable.string().c_str(), "rb");
+    fread(elf_stats, 4, 4, f);
+
+    elf.elf_size = elf_stats->elf_size;
+    elf.data_size = elf_stats->data_size;
+    elf.text_base = elf_stats->text_base;
+    elf.data_base = elf_stats->data_base;
+    uint32_t text_size = elf_stats->elf_size - elf_stats->data_size;
+
+    std::cout << "ELF size " << elf.elf_size / 1024.0 << " KiB" << std::endl;
+    std::cout << "Text size " << text_size / 1024.0 << " KiB" << std::endl;
+    std::cout << "Data size " << elf.data_size / 1024.0 << " KiB" << std::endl;
+
+    char buf[256];
+    sprintf(buf, "Text: [%08Xh - %08Xh]", elf.text_base, text_size - 1);
+    std::cout << buf << std::endl;
+    sprintf(buf, "Data: [%08Xh - %08Xh]", elf.data_base, elf.data_size - 1);
+    std::cout << buf << std::endl;
+
+    elf.text = new uint8_t[text_size];
+    elf.data = new uint8_t[elf.data_size];
+
+    memset(elf.text, 0x00, text_size);
+    memset(elf.data, 0x00, elf.data_size);
+
+    size_t read_res = fread(elf.text, 1, text_size, f);
+    if (read_res != text_size)
     {
-        std::cerr << "Usage: emcu-run <file.eelf>" << std::endl;
+        std::cerr << "Cannot read text segment from eelf" << std::endl;
         return 1;
     }
 
+    read_res = fread(elf.data, 1, elf.data_size, f);
+    if (read_res != elf.data_size)
+    {
+        std::cerr << "Cannot read data segment from eelf" << std::endl;
+        return 1;
+    }
+
+    elf_parsed->data = elf.data;
+    elf_parsed->text = elf.text;
+    elf_parsed->text_base = elf.text_base;
+    elf_parsed->elf_size = elf.elf_size;
+    elf_parsed->data_base = elf.data_base;
+    elf_parsed->data_size = elf.data_size;
+
+    return 0;
+}
+
+static int program_eelf(emem_elf_hdr_t* elf)
+{
+    emem_prog_err_t err = mem_program(elf);
+
+    if (err == EMEM_PROG_NO_ERROR)
+    {
+        std::cout << "Successfully read eelf file" << std::endl;
+        return 0;
+    }
+    else
+    {
+        std::cerr << "Cannot program memory" << std::endl;
+        return 1;
+    }
+}
+
+int main(int argc, char* argv[])
+{
+    if (argc < 2)
+    {
+        std::cerr << "Usage: emcu-run <file.eelf> [-f firmware.eelf]" << std::endl;
+        return 1;
+    }
+
+    bool have_fw = false;
+    if (argc > 3)
+    {
+        if (argv[2][0] == '-' && argv[2][1] == 'f')
+        {
+            have_fw = true;
+        }
+        else
+        {
+            std::cout << "Unexpected argument " << argv[2] << std::endl;
+        }
+    }
+
     std::filesystem::path executable(argv[1]);
+    std::filesystem::path firmware;
 
     if (executable.extension() != ".eelf" ||
         !std::filesystem::is_regular_file(executable))
     {
-        std::cerr << "Invalid EELF file: " << argv[1] << std::endl;
+        std::cerr << "Invalid EXE EELF file: " << argv[1] << std::endl;
         return 1;
+    }
+
+    if (have_fw)
+    {
+        firmware = std::filesystem::path(argv[3]);
+
+        if (firmware.extension() != ".eelf" ||
+            !std::filesystem::is_regular_file(firmware))
+        {
+            std::cerr << "Invalid FW EELF file: " << argv[3] << std::endl;
+            have_fw = false;
+        }
     }
 
     HINSTANCE instance = GetModuleHandle(nullptr);
@@ -131,69 +228,45 @@ int main(int argc, char* argv[])
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
-    std::cout << "Loading " << executable.string() << std::endl;
-    std::cout << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
-
-    emem_elf_hdr_t elf;
-    emem_elf_hdr_t* elf_stats;
-    
-    elf_stats = reinterpret_cast<emem_elf_hdr_t*>(&elf);
-
-    FILE* f = fopen(executable.string().c_str(), "rb");
-    fread(elf_stats, 4, 4, f);
-
-    elf.elf_size = elf_stats->elf_size;
-    elf.data_size = elf_stats->data_size;
-    elf.text_base = elf_stats->text_base;
-    elf.data_base = elf_stats->data_base;
-    uint32_t text_size = elf_stats->elf_size - elf_stats->data_size;
-
-    std::cout << "ELF size "  << elf.elf_size  / 1024.0 << " KiB" << std::endl;
-    std::cout << "Text size " << text_size     / 1024.0 << " KiB" << std::endl;
-    std::cout << "Data size " << elf.data_size / 1024.0 << " KiB" << std::endl;
-    
-    char buf[256];
-    sprintf(buf, "Text: [%08Xh - %08Xh]", elf.text_base, text_size - 1);
-    std::cout << buf << std::endl;
-    sprintf(buf, "Data: [%08Xh - %08Xh]", elf.data_base, elf.data_size - 1);
-    std::cout << buf << std::endl;
-
-    elf.text = new uint8_t[text_size];
-    elf.data = new uint8_t[elf.data_size];
-
-    memset(elf.text, 0x00, text_size);
-    memset(elf.data, 0x00, elf.data_size);
-
-    size_t read_res = fread(elf.text, 1, text_size, f);
-    if (read_res != text_size)
+    if (have_fw)
     {
-        std::cerr << "Cannot read text segment from eelf" << std::endl;
+        emem_elf_hdr_t fw_elf;
+        int result = parse_eelf(firmware, &fw_elf);
+
+        if (result != 0)
+        {
+            EasyMCU_init(&fw_elf);
+            have_fw = false;
+        }
+        else
+        {
+            EasyMCU_init(NULL);
+        }
+    }
+
+    if (!have_fw)
+    {
+        std::cerr << "No firmware provided : syscall may not behave as expected" << std::endl;
+    }
+
+    emem_elf_hdr_t sw_elf;
+    if (parse_eelf(executable, &sw_elf) != 0)
+    {
+        std::cerr << "Cannot read executable : abort" << std::endl;
         return 1;
     }
 
-    read_res = fread(elf.data, 1, elf.data_size, f);
-    if (read_res != elf.data_size)
+    if (program_eelf(&sw_elf) != 0)
     {
-        std::cerr << "Cannot read data segment from eelf" << std::endl;
+        std::cerr << "Cannot program executable : abort" << std::endl;
         return 1;
     }
 
     cpu_thread_start();
 
-    emem_prog_err_t err = mem_program(&elf);
-
-    if (err == EMEM_PROG_NO_ERROR)
-    {
-        std::cout << "Successfully read eelf file" << std::endl;
-    }
-    else
-    {
-        std::cerr << "Cannot program memory" << std::endl;
-        return 1;
-    }
+    std::cout << "Starting " << executable.string() << std::endl << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
 
     MSG msg{};
-
     emem_map_t mem_map;
     while (running)
     {
