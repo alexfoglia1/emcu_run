@@ -10,9 +10,11 @@ static std::atomic<bool> _isRunning{ false };
 
 void cpu_thread_start()
 {
+	cpu_init();
 	_isRunning.store(true);
 
 	_thread = new std::thread([&]() {
+
 		while (_isRunning.load(std::memory_order_relaxed))
 		{
 			fetch();

@@ -64,8 +64,8 @@ int main(int argc, char* argv[])
     if (!RegisterClassA(&wc))
         return 1;
 
-    constexpr int width = 256;
-    constexpr int height = 256;
+    constexpr int width = 512;
+    constexpr int height = 512;
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION |
         WS_SYSMENU | WS_MINIMIZEBOX;
@@ -137,20 +137,26 @@ int main(int argc, char* argv[])
     emem_elf_hdr_t elf;
     emem_elf_hdr_t* elf_stats;
     
-    uint8_t buffer[12];
-    elf_stats = reinterpret_cast<emem_elf_hdr_t*>(buffer);
+    elf_stats = reinterpret_cast<emem_elf_hdr_t*>(&elf);
 
     FILE* f = fopen(executable.string().c_str(), "rb");
-    fread(buffer, 4, 3, f);
+    fread(elf_stats, 4, 4, f);
 
     elf.elf_size = elf_stats->elf_size;
     elf.data_size = elf_stats->data_size;
-    elf.stack_size = elf_stats->stack_size;
+    elf.text_base = elf_stats->text_base;
+    elf.data_base = elf_stats->data_base;
     uint32_t text_size = elf_stats->elf_size - elf_stats->data_size;
 
-    std::cout << "ELF size " << elf.elf_size / 1024.0 << " KiB" << std::endl;
-    std::cout << "Text size " << text_size / 1024.0 << " KiB" << std::endl;
+    std::cout << "ELF size "  << elf.elf_size  / 1024.0 << " KiB" << std::endl;
+    std::cout << "Text size " << text_size     / 1024.0 << " KiB" << std::endl;
     std::cout << "Data size " << elf.data_size / 1024.0 << " KiB" << std::endl;
+    
+    char buf[256];
+    sprintf(buf, "Text: [%08Xh - %08Xh]", elf.text_base, text_size - 1);
+    std::cout << buf << std::endl;
+    sprintf(buf, "Data: [%08Xh - %08Xh]", elf.data_base, elf.data_size - 1);
+    std::cout << buf << std::endl;
 
     elf.text = new uint8_t[text_size];
     elf.data = new uint8_t[elf.data_size];
@@ -172,9 +178,8 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    uint8_t* emcu_memory = new uint8_t[TOTAL()];
+    cpu_thread_start();
 
-    mem_init(emcu_memory);
     emem_prog_err_t err = mem_program(&elf);
 
     if (err == EMEM_PROG_NO_ERROR)
@@ -186,8 +191,6 @@ int main(int argc, char* argv[])
         std::cerr << "Cannot program memory" << std::endl;
         return 1;
     }
-
-    cpu_thread_start();
 
     MSG msg{};
 
@@ -207,14 +210,16 @@ int main(int argc, char* argv[])
             break;
 
         mem_read_map(&mem_map);
-        if (mem_map.vmem.free == 0)
+        if (mem_map.vmem_flags.segment[0] & VMEM_FLAG_VSYNC)
         {
-            mem_vmem_set_dirty(false);
+            /** Io sono il display che interagisce con easymcu memory mapped, posso scrivere in vmem_flags, è il MIO registro di controllo **/
+            mem_map.vmem_flags.segment[0] ^= VMEM_FLAG_VSYNC;
+
             uint8_t* framebuffer = mem_map.vmem.segment;
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
             glRasterPos2f(-1.0f, 1.0f);
-            glPixelZoom(1.0f, -1.0f);
+            glPixelZoom(2.0f, -2.0f);
 
             glDrawPixels(
                 256,
