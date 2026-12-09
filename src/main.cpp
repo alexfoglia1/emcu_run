@@ -4,7 +4,7 @@
 #include <iostream>
 #include <filesystem>
 
-#include "EasyMCU.h"
+#include "EMCU.h"
 #include "cputhread.h"
 
 static bool running = true;
@@ -155,7 +155,7 @@ int main(int argc, char* argv[])
     wc.style = CS_OWNDC;
     wc.lpfnWndProc = WindowProc;
     wc.hInstance = instance;
-    wc.lpszClassName = "EasyMCURuntime";
+    wc.lpszClassName = "EMCURuntime";
     wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 
     if (!RegisterClassA(&wc))
@@ -173,7 +173,7 @@ int main(int argc, char* argv[])
     HWND hwnd = CreateWindowExA(
         0,
         wc.lpszClassName,
-        "EasyMCU Runtime",
+        "EMCU Runtime",
         style,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
@@ -235,12 +235,12 @@ int main(int argc, char* argv[])
 
         if (result != 0)
         {
-            EasyMCU_init(&fw_elf);
+            EMCU_init(&fw_elf);
             have_fw = false;
         }
         else
         {
-            EasyMCU_init(NULL);
+            EMCU_init(NULL);
         }
     }
 
@@ -285,7 +285,7 @@ int main(int argc, char* argv[])
         mem_read_map(&mem_map);
         if (mem_map.vmem_flags.segment[0] & VMEM_FLAG_VSYNC)
         {
-            /** Io sono il display che interagisce con easymcu memory mapped, posso scrivere in vmem_flags, è il MIO registro di controllo **/
+            /** Io sono il display che interagisce con emcu memory mapped, posso scrivere in vmem_flags, è il MIO registro di controllo **/
             mem_map.vmem_flags.segment[0] ^= VMEM_FLAG_VSYNC;
 
             uint8_t* framebuffer = mem_map.vmem.segment;

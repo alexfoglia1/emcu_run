@@ -17,17 +17,17 @@ set(SOURCES
 add_executable(emcu-run ${SOURCES})
 target_include_directories(emcu-run PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/include")
 target_include_directories(emcu-run PRIVATE
-    "C:/Users/alex1/git/EasyMCU/src/include"
+    "C:/Users/alex1/git/emcu/core/src/include"
 )
 
 if(WIN32)
     add_custom_command(TARGET emcu-run POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "C:/Users/alex1/git/EasyMCU/build/$<CONFIG>/EasyMCU.dll" "$<TARGET_FILE_DIR:emcu-run>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "C:/Users/alex1/git/emcu/core/build/$<CONFIG>/EMCU.dll" "$<TARGET_FILE_DIR:emcu-run>"
         VERBATIM)
 endif()
 target_link_libraries(emcu-run PRIVATE
     "C:/Users/alex1/git/vcpkg/installed/x64-windows/lib/OpenGL32.Lib"
-    "C:/Users/alex1/git/EasyMCU/build/$<CONFIG>/EasyMCU.lib"
+    "C:/Users/alex1/git/emcu/core/build/$<CONFIG>/EMCU.lib"
     OpenGL::GL
     user32
     gdi32
