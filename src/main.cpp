@@ -282,6 +282,7 @@ int main(int argc, char* argv[])
     }
 
     cpu_thread_start();
+    cpu_serial_tx_thread_start();
 
     std::cout << "Starting " << executable.string() << std::endl << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
 
@@ -348,6 +349,7 @@ int main(int argc, char* argv[])
     }
 
     cpu_thread_stop();
+    cpu_serial_tx_thread_stop();
 
     wglMakeCurrent(nullptr, nullptr);
     wglDeleteContext(context);

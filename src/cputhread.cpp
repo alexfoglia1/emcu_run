@@ -5,17 +5,39 @@
 
 #include <thread>
 #include <atomic>
+#include <conio.h>
 
-static std::thread* _thread = NULL;
-static std::atomic<bool> _isRunning{ false };
+
+static std::thread* _threadUartTx = NULL;
+static std::thread* _threadCpu = NULL;
+static std::atomic<bool> _isRunningCpu{ false };
+static std::atomic<bool> _isRunningUart{ false };
+
+void cpu_serial_tx_thread_start()
+{
+	_isRunningUart.store(true);
+
+	_threadUartTx = new std::thread([&]()
+		{
+			while (_isRunningUart.load(std::memory_order_relaxed))
+			{
+				if (_kbhit())
+				{
+					uint8_t ch = _getch();
+					EMCU_ReceiveSerialByte(ch);
+				}
+				std::this_thread::yield();
+			}
+		});
+}
 
 void cpu_thread_start()
 {
-	_isRunning.store(true);
+	_isRunningCpu.store(true);
 
-	_thread = new std::thread([&]() {
+	_threadCpu = new std::thread([&]() {
 
-		while (_isRunning.load(std::memory_order_relaxed))
+		while (_isRunningCpu.load(std::memory_order_relaxed))
 		{
 			fetch();
 			decode();
@@ -37,12 +59,24 @@ void cpu_thread_start()
 
 void cpu_thread_stop()
 {
-	_isRunning.store(false, std::memory_order_relaxed);
-	if (_thread->joinable())
+	_isRunningCpu.store(false, std::memory_order_relaxed);
+	if (_threadCpu->joinable())
 	{
-		_thread->join();
-		delete _thread;
+		_threadCpu->join();
+		delete _threadCpu;
 
-		_thread = NULL;
+		_threadCpu = NULL;
+	}
+}
+
+void cpu_serial_tx_thread_stop()
+{
+	_isRunningUart.store(false, std::memory_order_relaxed);
+	if (_threadUartTx->joinable())
+	{
+		_threadUartTx->join();
+		delete _threadUartTx;
+
+		_threadUartTx = NULL;
 	}
 }
