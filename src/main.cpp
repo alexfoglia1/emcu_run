@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "EMCU.h"
+#include "bootloader.h"
 #include "cputhread.h"
 
 static bool running = true;
@@ -161,8 +162,8 @@ int main(int argc, char* argv[])
     if (!RegisterClassA(&wc))
         return 1;
 
-    constexpr int width = 512;
-    constexpr int height = 512;
+    constexpr int width = 640;
+    constexpr int height = 480;
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION |
         WS_SYSMENU | WS_MINIMIZEBOX;
@@ -228,25 +229,43 @@ int main(int argc, char* argv[])
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
 
+    emem_elf_hdr_t bootloader{};
+
+    bootloader.elf_size = sizeof(bootloader_bin);
+    bootloader.data_size = 0;
+    bootloader.text_base = 0;
+    bootloader.data_base = 0;
+    bootloader.text = bootloader_bin;
+    bootloader.data = nullptr;
+
+    EMCU_init(&bootloader);
+
     if (have_fw)
     {
         emem_elf_hdr_t fw_elf;
         int result = parse_eelf(firmware, &fw_elf);
 
-        if (result != 0)
+        if (result == 0)
         {
-            EMCU_init(&fw_elf);
-            have_fw = false;
+            program_eelf(&fw_elf);
+            have_fw = true;
         }
-        else
+
+        ecpu_reg_file_t cur_reg_file;
+        cpu_read_reg_file(&cur_reg_file);
+
+        do
         {
-            EMCU_init(NULL);
-        }
+            fetch();
+            decode();
+            execute();
+            cpu_read_reg_file(&cur_reg_file);
+        } while (cur_reg_file.pc != 0x00);
     }
 
     if (!have_fw)
     {
-        std::cerr << "No firmware provided : syscall may not behave as expected" << std::endl;
+        std::cerr << "No firmware provided : interrupts may not behave as expected" << std::endl;
     }
 
     emem_elf_hdr_t sw_elf;
@@ -268,8 +287,15 @@ int main(int argc, char* argv[])
 
     MSG msg{};
     emem_map_t mem_map;
+
+    uint8_t framebuffer[320 * 240 * 3];
+
+    uint32_t ticks0 = EMCU_GetTicks();
     while (running)
     {
+        uint32_t ticks = EMCU_GetTicks();
+        uint32_t delta_ticks = ticks - ticks0;
+
         while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
         {
             if (msg.message == WM_QUIT)
@@ -283,20 +309,33 @@ int main(int argc, char* argv[])
             break;
 
         mem_read_map(&mem_map);
-        if (mem_map.vmem_flags.segment[0] & VMEM_FLAG_VSYNC)
+        if (delta_ticks >= 16) // 60HZ VGA
         {
-            /** Io sono il display che interagisce con emcu memory mapped, posso scrivere in vmem_flags, è il MIO registro di controllo **/
-            mem_map.vmem_flags.segment[0] ^= VMEM_FLAG_VSYNC;
+            ticks0 = ticks;
 
-            uint8_t* framebuffer = mem_map.vmem.segment;
+            uint8_t* palette_indexes = mem_map.vmem.segment;
+            uint8_t* palette_colors = mem_map.palette.segment;
+
+            for (uint32_t i = 0; i < 320 * 240; i++)
+            {
+                const uint16_t offset = palette_indexes[i] * 2;
+
+                const uint8_t gb = palette_colors[offset];
+                const uint8_t r = palette_colors[offset + 1] & 0x0F;
+
+                framebuffer[i * 3] = r * 17;
+                framebuffer[i * 3 + 1] = (gb >> 4) * 17;
+                framebuffer[i * 3 + 2] = (gb & 0x0F) * 17;
+            }
+
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
             glRasterPos2f(-1.0f, 1.0f);
             glPixelZoom(2.0f, -2.0f);
 
             glDrawPixels(
-                256,
-                256,
+                320,
+                240,
                 GL_RGB,
                 GL_UNSIGNED_BYTE,
                 framebuffer

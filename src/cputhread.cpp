@@ -1,6 +1,7 @@
 #include "cputhread.h"
 #include "mem.h"
 #include "cpu.h"
+#include "EMCU.h"
 
 #include <thread>
 #include <atomic>
@@ -19,6 +20,16 @@ void cpu_thread_start()
 			fetch();
 			decode();
 			execute();
+
+			while (EMCU_UartTxAvailable())
+			{
+				bool valid;
+				uint8_t c = EMCU_TransmitSerialByte(&valid);
+
+				if (valid)
+					putchar(c);
+			}
+
 			std::this_thread::yield();
 		}
 	});
