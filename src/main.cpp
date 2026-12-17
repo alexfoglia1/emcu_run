@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "EMCU.h"
+#include "joypad.h"
 #include "bootloader.h"
 #include "cputhread.h"
 
@@ -281,6 +282,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    joypad_start();
     cpu_thread_start();
     cpu_serial_tx_thread_start();
 
@@ -350,6 +352,7 @@ int main(int argc, char* argv[])
 
     cpu_thread_stop();
     cpu_serial_tx_thread_stop();
+    joypad_stop();
 
     wglMakeCurrent(nullptr, nullptr);
     wglDeleteContext(context);

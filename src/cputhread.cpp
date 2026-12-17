@@ -1,6 +1,7 @@
 #include "cputhread.h"
 #include "mem.h"
 #include "cpu.h"
+#include "joypad.h"
 #include "EMCU.h"
 
 #include <thread>
@@ -39,9 +40,14 @@ void cpu_thread_start()
 
 		while (_isRunningCpu.load(std::memory_order_relaxed))
 		{
+			EMCU_SetPadButtonsState(joypad_get());
 			fetch();
 			decode();
 			execute();
+			
+			ecpu_reg_file_t rf;
+			cpu_read_reg_file(&rf);
+			//printf("PC: 0x%X\n", rf.pc);
 
 			while (EMCU_UartTxAvailable())
 			{

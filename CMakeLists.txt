@@ -11,7 +11,10 @@ find_package(OpenGL REQUIRED)
 set(SOURCES
     src/include/cputhread.h
 	src/include/bootloader.h
+    src/include/joypad.h
+
     src/cputhread.cpp
+    src/joypad.cpp
     src/main.cpp
 )
 
