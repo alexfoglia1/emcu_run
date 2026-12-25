@@ -32,22 +32,31 @@ void cpu_serial_tx_thread_start()
 		});
 }
 
-void cpu_thread_start()
+void cpu_thread_start(emem_elf_hdr_t* fw, emem_elf_hdr_t* sw)
 {
 	_isRunningCpu.store(true);
 
-	_threadCpu = new std::thread([&]() {
+	_threadCpu = new std::thread([fw, sw]() {
+
+		if (fw->text_base != 0)
+		{
+			mem_program(fw);
+		}
+
+		uint32_t ticks0 = EMCU_GetTicks();
 
 		while (_isRunningCpu.load(std::memory_order_relaxed))
 		{
-			EMCU_SetPadButtonsState(joypad_get());
+			uint32_t ticks = EMCU_GetTicks();
+			if (ticks - ticks0 >= 10)
+			{
+				EMCU_SetPadButtonsState(joypad_get());
+				ticks0 = ticks;
+			}
+
 			fetch();
 			decode();
 			execute();
-			
-			ecpu_reg_file_t rf;
-			cpu_read_reg_file(&rf);
-			//printf("PC: 0x%X\n", rf.pc);
 
 			while (EMCU_UartTxAvailable())
 			{
@@ -58,7 +67,13 @@ void cpu_thread_start()
 					putchar(c);
 			}
 
-			std::this_thread::yield();
+			ecpu_reg_file_t rf;
+			cpu_read_reg_file(&rf);
+			if (rf.pc == 0x00)
+			{
+				/** Sono tornato al bootloader **/
+				mem_program(sw);
+			}
 		}
 	});
 }

@@ -241,27 +241,10 @@ int main(int argc, char* argv[])
 
     EMCU_init(&bootloader);
 
+    emem_elf_hdr_t fw_elf = { 0 };
     if (have_fw)
     {
-        emem_elf_hdr_t fw_elf;
         int result = parse_eelf(firmware, &fw_elf);
-
-        if (result == 0)
-        {
-            program_eelf(&fw_elf);
-            have_fw = true;
-        }
-
-        ecpu_reg_file_t cur_reg_file;
-        cpu_read_reg_file(&cur_reg_file);
-
-        do
-        {
-            fetch();
-            decode();
-            execute();
-            cpu_read_reg_file(&cur_reg_file);
-        } while (cur_reg_file.pc != 0x00);
     }
 
     if (!have_fw)
@@ -276,14 +259,8 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    if (program_eelf(&sw_elf) != 0)
-    {
-        std::cerr << "Cannot program executable : abort" << std::endl;
-        return 1;
-    }
-
     joypad_start();
-    cpu_thread_start();
+    cpu_thread_start(&fw_elf, &sw_elf);
     cpu_serial_tx_thread_start();
 
     std::cout << "Starting " << executable.string() << std::endl << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
@@ -345,6 +322,8 @@ int main(int argc, char* argv[])
             );
 
             SwapBuffers(hdc);
+
+            EMCU_SetVBlank();
         }
 
         Sleep(1);
