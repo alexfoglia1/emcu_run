@@ -57,9 +57,15 @@ static int parse_eelf(std::filesystem::path executable, emem_elf_hdr_t* elf_pars
     std::cout << "Data size " << elf.data_size / 1024.0 << " KiB" << std::endl;
 
     char buf[256];
-    sprintf(buf, "Text: [%08Xh - %08Xh]", elf.text_base, text_size - 1);
+    if (text_size)
+        sprintf(buf, "Text: [%08Xh - %08Xh]", elf.text_base, text_size - 1);
+    else
+        sprintf(buf, "Text: No Text");
     std::cout << buf << std::endl;
-    sprintf(buf, "Data: [%08Xh - %08Xh]", elf.data_base, elf.data_size - 1);
+    if (elf.data_size)
+        sprintf(buf, "Data: [%08Xh - %08Xh]", elf.data_base, elf.data_size - 1);
+    else
+        sprintf(buf, "Data: No Data");
     std::cout << buf << std::endl;
 
     elf.text = new uint8_t[text_size];
