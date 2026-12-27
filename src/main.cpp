@@ -297,6 +297,7 @@ int main(int argc, char* argv[])
         mem_read_map(&mem_map);
         if (delta_ticks >= 16) // 60HZ VGA
         {
+            EMCU_SetVBlank(0);
             ticks0 = ticks;
 
             uint8_t* palette_indexes = mem_map.vmem.segment;
@@ -329,7 +330,7 @@ int main(int argc, char* argv[])
 
             SwapBuffers(hdc);
 
-            EMCU_SetVBlank();
+            EMCU_SetVBlank(1);
         }
 
         Sleep(1);
