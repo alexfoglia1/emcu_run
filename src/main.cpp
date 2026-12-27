@@ -67,7 +67,7 @@ static int parse_eelf(std::filesystem::path executable, emem_elf_hdr_t* elf_pars
     else
         sprintf(buf, "Data: No Data");
     std::cout << buf << std::endl;
-
+    
     elf.text = new uint8_t[text_size];
     elf.data = new uint8_t[elf.data_size];
 
