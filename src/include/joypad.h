@@ -79,8 +79,32 @@ inline int joyGetNumDevs()
     {
         sprintf(openArg, jsDevicePath, jsDevice);
         fd = open(openArg, O_RDONLY | O_NONBLOCK);
+
         if (fd >= 0)
         {
+            uint16_t buttonMap[KEY_MAX - BTN_MISC + 1]{};
+            uint8_t buttonCount = 0;
+
+            ioctl(fd, JSIOCGBUTTONS, &buttonCount);
+            ioctl(fd, JSIOCGBTNMAP, buttonMap);
+
+            bool isGamepad = false;
+
+            for (int i = 0; i < buttonCount; ++i)
+            {
+                if (buttonMap[i] >= BTN_JOYSTICK && buttonMap[i] < BTN_DIGI)
+                {
+                    isGamepad = true;
+                    break;
+                }
+            }
+
+            if (!isGamepad)
+            {
+                close(fd);
+                continue;
+            }
+
             _jsFileDescriptors[jsDevice] = fd;
             jsDevice += 1;
         }
