@@ -73,13 +73,11 @@ inline int joyGetNumDevs()
     int jsDevice = 0;
 
     char openArg[256];
-    sprintf(openArg, jsDevicePath, jsDevice);
     int fd = 0;
     while (fd >= 0 && jsDevice < JOYMAX_DEVICES)
     {
         sprintf(openArg, jsDevicePath, jsDevice);
         fd = open(openArg, O_RDONLY | O_NONBLOCK);
-
         if (fd >= 0)
         {
             uint16_t buttonMap[KEY_MAX - BTN_MISC + 1]{};
@@ -102,15 +100,20 @@ inline int joyGetNumDevs()
             if (!isGamepad)
             {
                 close(fd);
-                continue;
+            }
+            else
+            {
+                _jsFileDescriptors[_jsDevices] = fd;
+                _jsDevices += 1;
             }
 
-            _jsFileDescriptors[jsDevice] = fd;
             jsDevice += 1;
         }
+        else
+        {
+            break;
+        }
     }
-
-    _jsDevices = jsDevice;
 
     return jsDevice;
 }
