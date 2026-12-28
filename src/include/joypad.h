@@ -1,11 +1,10 @@
 #pragma once
-#include <stdint.h>
 #include <GLFW/glfw3.h>
 #ifdef WIN32
 #include <Windows.h>
 #include <mmsystem.h>
 #else
-
+#include <stdint.h>
 #define UINT uint32_t
 #define DWORD uint32_t
 
@@ -34,6 +33,11 @@
 #define JOYERR_NOERROR (0)
 #define JOYERR_UNPLUGGED (1)
 #define JOYMAX_DEVICES 32
+
+#define VK_UP    GLFW_KEY_UP
+#define VK_DOWN  GLFW_KEY_DOWN
+#define VK_LEFT  GLFW_KEY_LEFT
+#define VK_RIGHT GLFW_KEY_RIGHT
 
 typedef struct joyinfoex_tag {
   DWORD dwSize;
@@ -154,10 +158,6 @@ inline int joyGetPosEx(UINT joypadId, JOYINFOEX* joy)
 #endif
 #include "EMCU.h"
 
-#define VK_UP    GLFW_KEY_UP
-#define VK_DOWN  GLFW_KEY_DOWN
-#define VK_LEFT  GLFW_KEY_LEFT
-#define VK_RIGHT GLFW_KEY_RIGHT
 
 void joypad_start(GLFWwindow* window);
 void joypad_stop();
