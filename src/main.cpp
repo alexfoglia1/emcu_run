@@ -2,7 +2,8 @@
 #include <GL/gl.h>
 
 #include <iostream>
-#include <filesystem>
+#include <string>
+#include <cstdio>
 
 #include "EMCU.h"
 #include "joypad.h"
@@ -34,23 +35,33 @@ static LRESULT CALLBACK WindowProc(
     return DefWindowProc(hwnd, msg, wParam, lParam);
 }
 
-static int parse_eelf(std::filesystem::path executable, emem_elf_hdr_t* elf_parsed)
+static bool is_valid_eelf(const std::string& path)
 {
-    std::cout << "Loading " << executable.string() << std::endl;
+    if (path.size() < 5 || path.compare(path.size() - 5, 5, ".eelf") != 0)
+        return false;
 
-    emem_elf_hdr_t elf;
-    emem_elf_hdr_t* elf_stats;
+    const DWORD attributes = GetFileAttributesA(path.c_str());
 
-    elf_stats = reinterpret_cast<emem_elf_hdr_t*>(&elf);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
 
-    FILE* f = fopen(executable.string().c_str(), "rb");
-    fread(elf_stats, 4, 4, f);
+static int parse_eelf(const std::string& executable, emem_elf_hdr_t* elf_parsed)
+{
+    std::cout << "Loading " << executable << std::endl;
 
-    elf.elf_size = elf_stats->elf_size;
-    elf.data_size = elf_stats->data_size;
-    elf.text_base = elf_stats->text_base;
-    elf.data_base = elf_stats->data_base;
-    uint32_t text_size = elf_stats->elf_size - elf_stats->data_size;
+    emem_elf_hdr_t elf{};
+
+    FILE* f = fopen(executable.c_str(), "rb");
+    if (!f)
+        return 1;
+
+    if (fread(&elf, 4, 4, f) != 4 || elf.data_size > elf.elf_size)
+    {
+        fclose(f);
+        return 1;
+    }
+
+    uint32_t text_size = elf.elf_size - elf.data_size;
 
     std::cout << "ELF size " << elf.elf_size / 1024.0 << " KiB" << std::endl;
     std::cout << "Text size " << text_size / 1024.0 << " KiB" << std::endl;
@@ -78,6 +89,7 @@ static int parse_eelf(std::filesystem::path executable, emem_elf_hdr_t* elf_pars
     if (read_res != text_size)
     {
         std::cerr << "Cannot read text segment from eelf" << std::endl;
+        fclose(f);
         return 1;
     }
 
@@ -85,6 +97,7 @@ static int parse_eelf(std::filesystem::path executable, emem_elf_hdr_t* elf_pars
     if (read_res != elf.data_size)
     {
         std::cerr << "Cannot read data segment from eelf" << std::endl;
+        fclose(f);
         return 1;
     }
 
@@ -135,24 +148,22 @@ int main(int argc, char* argv[])
         }
     }
 
-    std::filesystem::path executable(argv[1]);
-    std::filesystem::path firmware;
+    std::string executable = argv[1];
+    std::string firmware;
 
-    if (executable.extension() != ".eelf" ||
-        !std::filesystem::is_regular_file(executable))
+    if (!is_valid_eelf(executable))
     {
-        std::cerr << "Invalid EXE EELF file: " << argv[1] << std::endl;
+        std::cerr << "Invalid EXE EELF file: " << executable << std::endl;
         return 1;
     }
 
     if (have_fw)
     {
-        firmware = std::filesystem::path(argv[3]);
+        firmware = argv[3];
 
-        if (firmware.extension() != ".eelf" ||
-            !std::filesystem::is_regular_file(firmware))
+        if (!is_valid_eelf(firmware))
         {
-            std::cerr << "Invalid FW EELF file: " << argv[3] << std::endl;
+            std::cerr << "Invalid FW EELF file: " << firmware << std::endl;
             have_fw = false;
         }
     }
@@ -248,9 +259,10 @@ int main(int argc, char* argv[])
     EMCU_init(&bootloader);
 
     emem_elf_hdr_t fw_elf = { 0 };
-    if (have_fw)
+    if (have_fw && parse_eelf(firmware, &fw_elf) != 0)
     {
-        int result = parse_eelf(firmware, &fw_elf);
+        std::cerr << "Cannot read firmware" << std::endl;
+        return 1;
     }
 
     if (!have_fw)
@@ -269,7 +281,7 @@ int main(int argc, char* argv[])
     cpu_thread_start(&fw_elf, &sw_elf);
     cpu_serial_tx_thread_start();
 
-    std::cout << "Starting " << executable.string() << std::endl << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
+    std::cout << "Starting " << executable << std::endl << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
 
     MSG msg{};
     emem_map_t mem_map;
@@ -295,7 +307,7 @@ int main(int argc, char* argv[])
             break;
 
         mem_read_map(&mem_map);
-        if (delta_ticks >= 16) // 60HZ VGA
+        if (delta_ticks >= 16667) // 60HZ VGA
         {
             EMCU_SetVBlank(0);
             ticks0 = ticks;

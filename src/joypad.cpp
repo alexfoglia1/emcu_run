@@ -3,8 +3,6 @@
 #include <thread>
 #include <atomic>
 
-#pragma comment(lib, "winmm.lib")
-
 #define JOYSTICK_SQUARE 0x0001
 #define JOYSTICK_CROSS  0x0002
 #define JOYSTICK_CIRCLE 0x0004
