@@ -189,7 +189,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    joypad_start(window);
+    joypad_start();
     cpu_thread_start(&fw.header, &sw.header);
 
     std::cout << "Starting " << argv[1] << "\nOpenGL: " << glGetString(GL_VERSION) << std::endl;
@@ -199,6 +199,7 @@ int main(int argc, char* argv[])
     while (!glfwWindowShouldClose(window))
     {
         glfwPollEvents();
+        joypad_poll(window);
         if (glfwWindowShouldClose(window))
             break;
 
@@ -218,7 +219,6 @@ int main(int argc, char* argv[])
     }
 
     cpu_thread_stop();
-    joypad_stop();
 
     glfwDestroyWindow(window);
     glfwTerminate();

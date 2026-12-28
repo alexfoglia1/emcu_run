@@ -158,8 +158,6 @@ inline int joyGetPosEx(UINT joypadId, JOYINFOEX* joy)
 #endif
 #include "EMCU.h"
 
-
-void joypad_start(GLFWwindow* window);
-void joypad_stop();
-
+void joypad_start();
+void joypad_poll(GLFWwindow* window);
 psx_pad_buttons_t joypad_get();
