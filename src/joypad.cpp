@@ -2,6 +2,8 @@
 
 #include <thread>
 #include <atomic>
+#include <Windows.h>
+
 
 #define JOYSTICK_SQUARE 0x0001
 #define JOYSTICK_CROSS  0x0002
@@ -29,8 +31,6 @@ static std::atomic<psx_pad_buttons_t> _buttons;
 
 static bool joypad_init()
 {
-	_buttons.store(0);
-
     JOYINFOEX joy{};
     joy.dwSize = sizeof(JOYINFOEX);
     joy.dwFlags = JOY_RETURNALL;
@@ -55,8 +55,14 @@ static bool joypad_read(JOYINFOEX& joy)
     return joyGetPosEx(joystick_id, &joy) == JOYERR_NOERROR;
 }
 
+static bool checkKeyPress(int key)
+{
+    return (GetAsyncKeyState(key) & 0x8000) != 0;
+}
+
 void joypad_start()
 {
+    _buttons.store(0);
 	_isRunning.store(true);
 	_jsPresent = joypad_init();
 
@@ -66,6 +72,29 @@ void joypad_start()
 			{
 				if (!_jsPresent)
 				{
+                    // Fallback a tastiera
+                    bool up    = checkKeyPress(VK_UP);
+                    bool down  = checkKeyPress(VK_DOWN);
+                    bool left  = checkKeyPress(VK_LEFT);
+                    bool right = checkKeyPress(VK_RIGHT);
+
+                    bool w = checkKeyPress('W') || checkKeyPress('w');
+                    bool a = checkKeyPress('A') || checkKeyPress('a');
+                    bool d = checkKeyPress('D') || checkKeyPress('d');
+                    bool x = checkKeyPress('X') || checkKeyPress('x');
+
+                    psx_pad_buttons_t temp_btn = 0x0000;
+                    if (a) temp_btn |= psx_pad_buttons::PAD_SQUARE;
+                    if (x) temp_btn |= psx_pad_buttons::PAD_CROSS;
+                    if (d) temp_btn |= psx_pad_buttons::PAD_CIRCLE;
+                    if (w) temp_btn |= psx_pad_buttons::PAD_TRIANGLE;
+                    if (up) temp_btn |= psx_pad_buttons::PAD_UP;
+                    if (down) temp_btn |= psx_pad_buttons::PAD_DOWN;
+                    if (left) temp_btn |= psx_pad_buttons::PAD_LEFT;
+                    if (right) temp_btn |= psx_pad_buttons::PAD_RIGHT;
+
+                    _buttons.store(temp_btn);
+
 					_jsPresent = joypad_init();
 				}
 				else
@@ -100,8 +129,6 @@ void joypad_start()
 
 					//printf("psx_pad_buttons(0x%04X)\n", temp_btn);
 				}
-				
-				std::this_thread::yield();
 				//Sleep(10);
 			}
 		});
