@@ -6,31 +6,21 @@
 
 #include <thread>
 #include <atomic>
-#include <conio.h>
+#include <queue>
+#include <mutex>
+#include <cstdio>
 
+static std::queue<uint8_t> _uartPendingTx;
+static std::mutex _uartMutex;
 
-static std::thread* _threadUartTx = NULL;
+void cpu_serial_send(uint8_t byte)
+{
+    std::lock_guard<std::mutex> lock(_uartMutex);
+    _uartPendingTx.push(byte);
+}
+
 static std::thread* _threadCpu = NULL;
 static std::atomic<bool> _isRunningCpu{ false };
-static std::atomic<bool> _isRunningUart{ false };
-
-void cpu_serial_tx_thread_start()
-{
-	_isRunningUart.store(true);
-
-	_threadUartTx = new std::thread([&]()
-		{
-			while (_isRunningUart.load(std::memory_order_relaxed))
-			{
-				if (_kbhit())
-				{
-					uint8_t ch = _getch();
-					EMCU_ReceiveSerialByte(ch);
-				}
-				std::this_thread::yield();
-			}
-		});
-}
 
 void cpu_thread_start(emem_elf_hdr_t* fw, emem_elf_hdr_t* sw)
 {
@@ -47,8 +37,16 @@ void cpu_thread_start(emem_elf_hdr_t* fw, emem_elf_hdr_t* sw)
 
 		while (_isRunningCpu.load(std::memory_order_relaxed))
 		{
+            std::lock_guard<std::mutex> lock(_uartMutex);
+
+            if (!_uartPendingTx.empty() && EMCU_UartRxAvailable() < 255)
+            {
+                EMCU_ReceiveSerialByte(_uartPendingTx.front());
+                _uartPendingTx.pop();
+            }
+
 			uint32_t ticks = EMCU_GetTicks();
-			if (ticks - ticks0 >= 10)
+            if (ticks - ticks0 >= 1000)
 			{
 				EMCU_SetPadButtonsState(joypad_get());
 				ticks0 = ticks;
@@ -87,17 +85,5 @@ void cpu_thread_stop()
 		delete _threadCpu;
 
 		_threadCpu = NULL;
-	}
-}
-
-void cpu_serial_tx_thread_stop()
-{
-	_isRunningUart.store(false, std::memory_order_relaxed);
-	if (_threadUartTx->joinable())
-	{
-		_threadUartTx->join();
-		delete _threadUartTx;
-
-		_threadUartTx = NULL;
 	}
 }

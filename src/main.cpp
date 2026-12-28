@@ -1,361 +1,226 @@
-#include <Windows.h>
-#include <GL/gl.h>
+#include <GLFW/glfw3.h>
 
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string>
-#include <cstdio>
+#include <vector>
 
 #include "EMCU.h"
 #include "joypad.h"
 #include "bootloader.h"
 #include "cputhread.h"
 
-static bool running = true;
-
-static LRESULT CALLBACK WindowProc(
-    HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+struct EelfImage
 {
-    switch (msg)
-    {
-    case WM_CLOSE:
-        running = false;
-        return 0;
+    emem_elf_hdr_t header{};
+    std::vector<uint8_t> payload;
+};
 
-    case WM_DESTROY:
-        running = false;
-        PostQuitMessage(0);
-        return 0;
-
-    case WM_KEYDOWN:
-        if (wParam == VK_ESCAPE)
-            running = false;
-        return 0;
-    }
-
-    return DefWindowProc(hwnd, msg, wParam, lParam);
-}
-
-static bool is_valid_eelf(const std::string& path)
+static bool parse_eelf(const std::string& path, EelfImage& image)
 {
     if (path.size() < 5 || path.compare(path.size() - 5, 5, ".eelf") != 0)
         return false;
 
-    const DWORD attributes = GetFileAttributesA(path.c_str());
+    std::cout << "Loading " << path << std::endl;
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file)
+        return false;
 
-    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
-}
+    const std::streamoff length = file.tellg();
+    file.seekg(0);
+    uint8_t bytes[16];
+    if (!file.read(reinterpret_cast<char*>(bytes), sizeof(bytes)))
+        return false;
 
-static int parse_eelf(const std::string& executable, emem_elf_hdr_t* elf_parsed)
-{
-    std::cout << "Loading " << executable << std::endl;
-
-    emem_elf_hdr_t elf{};
-
-    FILE* f = fopen(executable.c_str(), "rb");
-    if (!f)
-        return 1;
-
-    if (fread(&elf, 4, 4, f) != 4 || elf.data_size > elf.elf_size)
+    auto read32 = [&](int i) -> uint32_t
     {
-        fclose(f);
-        return 1;
-    }
+        return uint32_t(bytes[i]) | (uint32_t(bytes[i+1]) << 8) | (uint32_t(bytes[i+2]) << 16) | (uint32_t(bytes[i+3]) << 24);
+    };
 
-    uint32_t text_size = elf.elf_size - elf.data_size;
+    auto& elf = image.header;
+    elf.elf_size = read32(0);
+    elf.data_size = read32(4);
+    elf.text_base = read32(8);
+    elf.data_base = read32(12);
+
+    if (length != 16 + std::streamoff(elf.elf_size) || elf.data_size > elf.elf_size)
+        return false;
+
+    const uint32_t textSize = elf.elf_size - elf.data_size;
+    image.payload.resize(elf.elf_size);
+    if (elf.elf_size && !file.read(reinterpret_cast<char*>(image.payload.data()), elf.elf_size))
+        return false;
+
+    elf.text = textSize ? image.payload.data() : nullptr;
+    elf.data = elf.data_size ? image.payload.data() + textSize : nullptr;
+
+    auto printSegment = [](const char* name, uint32_t base, uint32_t size)
+    {
+        if (size)
+            std::printf("%s: [%08Xh - %08Xh] (%.2f KiB)\n", name, unsigned(base), unsigned(base + size - 1), size / 1024.0);
+        else
+            std::printf("%s: empty\n", name);
+    };
 
     std::cout << "ELF size " << elf.elf_size / 1024.0 << " KiB" << std::endl;
-    std::cout << "Text size " << text_size / 1024.0 << " KiB" << std::endl;
-    std::cout << "Data size " << elf.data_size / 1024.0 << " KiB" << std::endl;
-
-    char buf[256];
-    if (text_size)
-        sprintf(buf, "Text: [%08Xh - %08Xh]", elf.text_base, text_size - 1);
-    else
-        sprintf(buf, "Text: No Text");
-    std::cout << buf << std::endl;
-    if (elf.data_size)
-        sprintf(buf, "Data: [%08Xh - %08Xh]", elf.data_base, elf.data_size - 1);
-    else
-        sprintf(buf, "Data: No Data");
-    std::cout << buf << std::endl;
-    
-    elf.text = new uint8_t[text_size];
-    elf.data = new uint8_t[elf.data_size];
-
-    memset(elf.text, 0x00, text_size);
-    memset(elf.data, 0x00, elf.data_size);
-
-    size_t read_res = fread(elf.text, 1, text_size, f);
-    if (read_res != text_size)
-    {
-        std::cerr << "Cannot read text segment from eelf" << std::endl;
-        fclose(f);
-        return 1;
-    }
-
-    read_res = fread(elf.data, 1, elf.data_size, f);
-    if (read_res != elf.data_size)
-    {
-        std::cerr << "Cannot read data segment from eelf" << std::endl;
-        fclose(f);
-        return 1;
-    }
-
-    elf_parsed->data = elf.data;
-    elf_parsed->text = elf.text;
-    elf_parsed->text_base = elf.text_base;
-    elf_parsed->elf_size = elf.elf_size;
-    elf_parsed->data_base = elf.data_base;
-    elf_parsed->data_size = elf.data_size;
-
-    return 0;
+    printSegment("Text", elf.text_base, textSize);
+    printSegment("Data", elf.data_base, elf.data_size);
+    return true;
 }
 
-static int program_eelf(emem_elf_hdr_t* elf)
+static void draw_frame()
 {
-    emem_prog_err_t err = mem_program(elf);
+    emem_map_t map{};
+    mem_read_map(&map);
+    const auto* indexes = map.vmem.segment;
+    const auto* palette = map.palette.segment;
+    static uint8_t framebuffer[320 * 240 * 3];
 
-    if (err == EMEM_PROG_NO_ERROR)
+    for (uint32_t i = 0; i < 320 * 240; ++i)
     {
-        std::cout << "Successfully read eelf file" << std::endl;
-        return 0;
+        const uint16_t offset = indexes[i] * 2;
+        const uint8_t gb = palette[offset];
+        const uint8_t r = palette[offset + 1] & 0x0F;
+
+        framebuffer[i * 3] = r * 17;
+        framebuffer[i * 3 + 1] = (gb >> 4) * 17;
+        framebuffer[i * 3 + 2] = (gb & 0x0F) * 17;
     }
-    else
-    {
-        std::cerr << "Cannot program memory" << std::endl;
-        return 1;
-    }
+
+    glRasterPos2f(-1.0f, 1.0f);
+    glDrawPixels(320, 240, GL_RGB, GL_UNSIGNED_BYTE, framebuffer);
+}
+
+static void framebuffer_size(GLFWwindow*, int width, int height)
+{
+    glViewport(0, 0, width, height);
+    glPixelZoom(width / 320.0f, -height / 240.0f);
 }
 
 int main(int argc, char* argv[])
 {
-    if (argc < 2)
+    if (argc != 2 && !(argc == 4 && std::string(argv[2]) == "-f"))
     {
-        std::cerr << "Usage: emcu-run <file.eelf> [-f firmware.eelf]" << std::endl;
+        std::cerr << "Usage: emcu-run <file.eelf> [-f firmware.eelf]\n";
         return 1;
     }
 
-    bool have_fw = false;
-    if (argc > 3)
+    // Keep both payloads alive until the CPU worker has stopped.
+    EelfImage fw, sw;
+    if (argc == 4 && !parse_eelf(argv[3], fw))
     {
-        if (argv[2][0] == '-' && argv[2][1] == 'f')
-        {
-            have_fw = true;
-        }
-        else
-        {
-            std::cout << "Unexpected argument " << argv[2] << std::endl;
-        }
+        std::cerr << "Cannot read firmware: " << argv[3] << '\n';
+        return 1;
     }
+    if (argc == 2)
+        std::cerr << "No firmware provided: interrupts may not behave as expected\n";
 
-    std::string executable = argv[1];
-    std::string firmware;
-
-    if (!is_valid_eelf(executable))
+    if (!parse_eelf(argv[1], sw))
     {
-        std::cerr << "Invalid EXE EELF file: " << executable << std::endl;
+        std::cerr << "Cannot read executable: " << argv[1] << '\n';
         return 1;
     }
 
-    if (have_fw)
-    {
-        firmware = argv[3];
+    glfwSetErrorCallback([](int code, const char* message) {
+        std::cerr << "GLFW error " << code << ": " << message << '\n';
+    });
 
-        if (!is_valid_eelf(firmware))
-        {
-            std::cerr << "Invalid FW EELF file: " << firmware << std::endl;
-            have_fw = false;
-        }
-    }
-
-    HINSTANCE instance = GetModuleHandle(nullptr);
-
-    WNDCLASSA wc{};
-    wc.style = CS_OWNDC;
-    wc.lpfnWndProc = WindowProc;
-    wc.hInstance = instance;
-    wc.lpszClassName = "EMCURuntime";
-    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-
-    if (!RegisterClassA(&wc))
+    if (!glfwInit())
         return 1;
 
-    constexpr int width = 640;
-    constexpr int height = 480;
+    // Legacy desktop OpenGL for glDrawPixels, glPixelZoom and glRasterPos2f.
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 2);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
 
-    DWORD style = WS_OVERLAPPED | WS_CAPTION |
-        WS_SYSMENU | WS_MINIMIZEBOX;
-
-    RECT rect{ 0, 0, width, height };
-    AdjustWindowRect(&rect, style, FALSE);
-
-    HWND hwnd = CreateWindowExA(
-        0,
-        wc.lpszClassName,
-        "EMCU Runtime",
-        style,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
-        rect.right - rect.left,
-        rect.bottom - rect.top,
-        nullptr,
-        nullptr,
-        instance,
-        nullptr
-    );
-
-    if (!hwnd)
-        return 1;
-
-    HDC hdc = GetDC(hwnd);
-
-    PIXELFORMATDESCRIPTOR pfd{};
-    pfd.nSize = sizeof(pfd);
-    pfd.nVersion = 1;
-    pfd.dwFlags = PFD_DRAW_TO_WINDOW |
-        PFD_SUPPORT_OPENGL |
-        PFD_DOUBLEBUFFER;
-
-    pfd.iPixelType = PFD_TYPE_RGBA;
-    pfd.cColorBits = 32;
-    pfd.iLayerType = PFD_MAIN_PLANE;
-
-    int pixelFormat = ChoosePixelFormat(hdc, &pfd);
-
-    if (!pixelFormat || !SetPixelFormat(hdc, pixelFormat, &pfd))
+    GLFWwindow* window = glfwCreateWindow(640, 480, "EMCU Runtime", nullptr, nullptr);
+    if (!window)
     {
-        ReleaseDC(hwnd, hdc);
-        DestroyWindow(hwnd);
+        glfwTerminate();
         return 1;
     }
 
-    HGLRC context = wglCreateContext(hdc);
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(0); // EMCU_GetTicks drives frame timing.
+    glfwSetKeyCallback(window, [](GLFWwindow* win, int key, int, int action, int) {
+        if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
+            glfwSetWindowShouldClose(win, GLFW_TRUE);
+    });
 
-    if (!context || !wglMakeCurrent(hdc, context))
-    {
-        if (context)
-            wglDeleteContext(context);
-
-        ReleaseDC(hwnd, hdc);
-        DestroyWindow(hwnd);
-        return 1;
-    }
-
-    glViewport(0, 0, width, height);
+    int width, height;
+    glfwGetFramebufferSize(window, &width, &height);
+    framebuffer_size(window, width, height);
+    glfwSetFramebufferSizeCallback(window, framebuffer_size);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glClearColor(0.f, 0.f, 0.f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glfwSwapBuffers(window);
 
-    ShowWindow(hwnd, SW_SHOW);
-    UpdateWindow(hwnd);
+    glfwSetCharCallback(window, [](GLFWwindow*, unsigned int codepoint)
+    {
+        if (codepoint <= 255)
+            cpu_serial_send(static_cast<uint8_t>(codepoint));
+    });
+
+    glfwSetKeyCallback(window, [](GLFWwindow* window, int key, int, int action, int)
+    {
+        if (action != GLFW_PRESS && action != GLFW_REPEAT)
+            return;
+
+        switch (key)
+        {
+            case GLFW_KEY_ESCAPE:    glfwSetWindowShouldClose(window, GLFW_TRUE); break;
+            case GLFW_KEY_ENTER:
+            case GLFW_KEY_KP_ENTER:  cpu_serial_send('\r'); break;
+            case GLFW_KEY_BACKSPACE: cpu_serial_send('\b'); break;
+            case GLFW_KEY_TAB:       cpu_serial_send('\t'); break;
+        }
+    });
 
     emem_elf_hdr_t bootloader{};
-
     bootloader.elf_size = sizeof(bootloader_bin);
-    bootloader.data_size = 0;
-    bootloader.text_base = 0;
-    bootloader.data_base = 0;
     bootloader.text = bootloader_bin;
-    bootloader.data = nullptr;
-
-    EMCU_init(&bootloader);
-
-    emem_elf_hdr_t fw_elf = { 0 };
-    if (have_fw && parse_eelf(firmware, &fw_elf) != 0)
+    if (EMCU_init(&bootloader) != 0)
     {
-        std::cerr << "Cannot read firmware" << std::endl;
+        glfwDestroyWindow(window);
+        glfwTerminate();
         return 1;
     }
 
-    if (!have_fw)
-    {
-        std::cerr << "No firmware provided : interrupts may not behave as expected" << std::endl;
-    }
+    joypad_start(window);
+    cpu_thread_start(&fw.header, &sw.header);
 
-    emem_elf_hdr_t sw_elf;
-    if (parse_eelf(executable, &sw_elf) != 0)
-    {
-        std::cerr << "Cannot read executable : abort" << std::endl;
-        return 1;
-    }
+    std::cout << "Starting " << argv[1] << "\nOpenGL: " << glGetString(GL_VERSION) << std::endl;
 
-    joypad_start();
-    cpu_thread_start(&fw_elf, &sw_elf);
-    cpu_serial_tx_thread_start();
-
-    std::cout << "Starting " << executable << std::endl << "OpenGL: " << glGetString(GL_VERSION) << std::endl;
-
-    MSG msg{};
-    emem_map_t mem_map;
-
-    uint8_t framebuffer[320 * 240 * 3];
-
+    constexpr uint32_t frameMicros = 16667;
     uint32_t ticks0 = EMCU_GetTicks();
-    while (running)
+    while (!glfwWindowShouldClose(window))
     {
-        uint32_t ticks = EMCU_GetTicks();
-        uint32_t delta_ticks = ticks - ticks0;
-
-        while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
-        {
-            if (msg.message == WM_QUIT)
-                running = false;
-
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
-        }
-
-        if (!running)
+        glfwPollEvents();
+        if (glfwWindowShouldClose(window))
             break;
 
-        mem_read_map(&mem_map);
-        if (delta_ticks >= 16667) // 60HZ VGA
+        // Poll any GLFW-based keyboard fallback here, on the main thread.
+        const uint32_t ticks = EMCU_GetTicks();
+        const uint32_t elapsed = ticks - ticks0;
+        if (elapsed >= frameMicros)
         {
+            ticks0 += (elapsed / frameMicros) * frameMicros;
             EMCU_SetVBlank(0);
-            ticks0 = ticks;
-
-            uint8_t* palette_indexes = mem_map.vmem.segment;
-            uint8_t* palette_colors = mem_map.palette.segment;
-
-            for (uint32_t i = 0; i < 320 * 240; i++)
-            {
-                const uint16_t offset = palette_indexes[i] * 2;
-
-                const uint8_t gb = palette_colors[offset];
-                const uint8_t r = palette_colors[offset + 1] & 0x0F;
-
-                framebuffer[i * 3] = r * 17;
-                framebuffer[i * 3 + 1] = (gb >> 4) * 17;
-                framebuffer[i * 3 + 2] = (gb & 0x0F) * 17;
-            }
-
-            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-
-            glRasterPos2f(-1.0f, 1.0f);
-            glPixelZoom(2.0f, -2.0f);
-
-            glDrawPixels(
-                320,
-                240,
-                GL_RGB,
-                GL_UNSIGNED_BYTE,
-                framebuffer
-            );
-
-            SwapBuffers(hdc);
-
+            draw_frame();
+            glfwSwapBuffers(window);
             EMCU_SetVBlank(1);
         }
 
-        Sleep(1);
+        EMCU_Sleep(1);
     }
 
     cpu_thread_stop();
-    cpu_serial_tx_thread_stop();
     joypad_stop();
 
-    wglMakeCurrent(nullptr, nullptr);
-    wglDeleteContext(context);
-    ReleaseDC(hwnd, hdc);
-    DestroyWindow(hwnd);
-
+    glfwDestroyWindow(window);
+    glfwTerminate();
     return 0;
 }

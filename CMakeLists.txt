@@ -13,6 +13,9 @@ if(NOT TARGET EMCU)
 endif()
 
 find_package(OpenGL REQUIRED)
+find_package(glfw3 REQUIRED)
+find_package(Threads REQUIRED)
+
 
 set(SOURCES
     src/include/cputhread.h
@@ -28,11 +31,7 @@ add_executable(emcu-run ${SOURCES})
 
 target_include_directories(emcu-run PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/include")
 
-target_link_libraries(emcu-run PRIVATE
-    EMCU
-    OpenGL::GL
-)
-
+target_link_libraries(emcu-run PRIVATE EMCU OpenGL::GL glfw Threads::Threads)
 if(WIN32)
-    target_link_libraries(emcu-run PRIVATE user32 gdi32 winmm)
+    target_link_libraries(emcu-run PRIVATE winmm)
 endif()

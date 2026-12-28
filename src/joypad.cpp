@@ -2,8 +2,13 @@
 
 #include <thread>
 #include <atomic>
+#ifdef WIN32
 #include <Windows.h>
-
+#else
+JoystickState _jsState[16];
+int _jsFileDescriptors[32];
+int _jsDevices;
+#endif
 
 #define JOYSTICK_SQUARE 0x0001
 #define JOYSTICK_CROSS  0x0002
@@ -55,12 +60,12 @@ static bool joypad_read(JOYINFOEX& joy)
     return joyGetPosEx(joystick_id, &joy) == JOYERR_NOERROR;
 }
 
-static bool checkKeyPress(int key)
+static bool checkKeyPress(GLFWwindow* window, int key)
 {
-    return (GetAsyncKeyState(key) & 0x8000) != 0;
+    return glfwGetKey(window, key) == GLFW_PRESS;
 }
 
-void joypad_start()
+void joypad_start(GLFWwindow* window)
 {
     _buttons.store(0);
 	_isRunning.store(true);
@@ -73,15 +78,15 @@ void joypad_start()
 				if (!_jsPresent)
 				{
                     // Fallback a tastiera
-                    bool up    = checkKeyPress(VK_UP);
-                    bool down  = checkKeyPress(VK_DOWN);
-                    bool left  = checkKeyPress(VK_LEFT);
-                    bool right = checkKeyPress(VK_RIGHT);
+                    bool up    = checkKeyPress(window, VK_UP);
+                    bool down  = checkKeyPress(window, VK_DOWN);
+                    bool left  = checkKeyPress(window, VK_LEFT);
+                    bool right = checkKeyPress(window, VK_RIGHT);
 
-                    bool w = checkKeyPress('W') || checkKeyPress('w');
-                    bool a = checkKeyPress('A') || checkKeyPress('a');
-                    bool d = checkKeyPress('D') || checkKeyPress('d');
-                    bool x = checkKeyPress('X') || checkKeyPress('x');
+                    bool w = checkKeyPress(window, 'W') || checkKeyPress(window, 'w');
+                    bool a = checkKeyPress(window, 'A') || checkKeyPress(window, 'a');
+                    bool d = checkKeyPress(window, 'D') || checkKeyPress(window, 'd');
+                    bool x = checkKeyPress(window, 'X') || checkKeyPress(window, 'x');
 
                     psx_pad_buttons_t temp_btn = 0x0000;
                     if (a) temp_btn |= psx_pad_buttons::PAD_SQUARE;
