@@ -198,6 +198,7 @@ int main(int argc, char* argv[])
     uint32_t ticks0 = EMCU_GetTicks();
     while (!glfwWindowShouldClose(window))
     {
+        EMCU_SetVBlank(1);
         glfwPollEvents();
         joypad_poll(window);
         if (glfwWindowShouldClose(window))
@@ -206,13 +207,13 @@ int main(int argc, char* argv[])
         // Poll any GLFW-based keyboard fallback here, on the main thread.
         const uint32_t ticks = EMCU_GetTicks();
         const uint32_t elapsed = ticks - ticks0;
+        
         if (elapsed >= frameMicros)
         {
             ticks0 += (elapsed / frameMicros) * frameMicros;
             EMCU_SetVBlank(0);
             draw_frame();
             glfwSwapBuffers(window);
-            EMCU_SetVBlank(1);
         }
 
         EMCU_Sleep(1);
